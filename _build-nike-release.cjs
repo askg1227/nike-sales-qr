@@ -53,8 +53,7 @@ async function encryptPayload(html, password) {
   };
 }
 
-function checkedDashboard(pathname) {
-  const html = fs.readFileSync(pathname);
+function dashboardData(html) {
   const text = new TextDecoder('utf-8', {fatal:true}).decode(html);
   assert.ok(/<html\b[^>]*\bdata-share-mode=["']1["']/i.test(text), 'Use the NIKE HTML exported for business partners.');
   assert.ok(/<title[^>]*>[^<]*NIKE/i.test(text), 'The export must be for NIKE.');
@@ -62,7 +61,7 @@ function checkedDashboard(pathname) {
   assert.ok(embedded, 'The NIKE export does not contain sales data.');
   const data = JSON.parse(embedded);
   assert.ok(data.data && Object.keys(data.data).some(month => /^\d{4}-\d{2}$/.test(month)), 'The sales report has no months.');
-  return html;
+  return data;
 }
 
 async function checkCurrentPassword(current, revision, password, label) {
@@ -76,7 +75,8 @@ async function checkCurrentPassword(current, revision, password, label) {
 }
 
 async function build(htmlPath, current, output) {
-  const html = checkedDashboard(htmlPath);
+  const html = fs.readFileSync(htmlPath);
+  const report = dashboardData(html);
   assert.ok(!fs.existsSync(output), 'Choose a new output directory.');
   const {original, partner} = JSON.parse(fs.readFileSync(0, 'utf8'));
   assert.ok(typeof original === 'string' && original && typeof partner === 'string' && partner && original !== partner,
@@ -88,6 +88,9 @@ async function build(htmlPath, current, output) {
     checkCurrentPassword(current, currentManifest.partnerRevision, partner, 'partner'),
   ]);
   assert.ok(currentOriginal.equals(currentPartner), 'The current pages contain different dashboards.');
+  const currentMonths = Object.keys(dashboardData(currentOriginal).daily || {});
+  const absent = currentMonths.filter(month => !report.daily?.[month]);
+  assert.ok(!absent.length, '日付指定に対応した管理用HTMLから共有版を出力してください。日別データが不足しています。');
 
   const [originalPayload, partnerPayload] = await Promise.all([
     encryptPayload(html, original),
