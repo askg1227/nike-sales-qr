@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>NIKE｜売上ダッシュボード</title>
+<style>
+:root{color-scheme:light;--blue:#397bb7;--ink:#253248;--muted:#6d7f95;--line:#dce6ef;--surface:#fff;--bg:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP",Meiryo,sans-serif}
+.page{min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{width:min(100%,400px);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:34px 30px;box-shadow:0 16px 50px #2d48621a}
+.brand{font-size:27px;letter-spacing:-.5px;font-weight:750;color:var(--ink);margin-bottom:5px}
+.desc{color:var(--muted);font-size:13px;line-height:1.7;margin:0 0 30px}
+label{font-size:13px;font-weight:600;display:block;margin-bottom:8px}
+input{width:100%;height:47px;padding:0 13px;border:1px solid #c8d5e2;border-radius:9px;font-size:16px;outline:none}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px #397bb71c}
+button{margin-top:17px;width:100%;border:0;border-radius:9px;background:var(--blue);color:#fff;padding:14px;font-weight:650;font-size:15px;cursor:pointer}
+button:hover{background:#27659f}button:disabled{opacity:.65;cursor:wait}
+#error{font-size:12.5px;color:#b62535;min-height:17px;margin-top:12px;line-height:1.5}
+body.ready .page{display:none}
+#view{display:none;position:fixed;inset:0;width:100%;height:100vh;height:100dvh;border:0;background:white}
+body.ready #view{display:block}
+@media(max-width:480px){.card{padding:27px 23px}.brand{font-size:25px}}
+</style>
+</head>
+<body>
+<main class="page">
+ <section class="card" aria-labelledby="brandname">
+  <div class="brand" id="brandname">NIKE</div>
+  <p class="desc">売上ダッシュボードを表示するには、パスワードを入力してください。</p>
+  <form id="unlock-form">
+   <label for="password">パスワード</label>
+   <input id="password" name="password" type="password" autocomplete="off" required autofocus>
+   <button id="unlock-button" type="submit">開く</button>
+   <div id="error" aria-live="polite"></div>
+  </form>
+ </section>
+</main>
+<iframe id="view" title="NIKE 売上ダッシュボード"></iframe>
+<script>
+(() => {
+  'use strict';
+
+  const form = document.getElementById('unlock-form');
+  const input = document.getElementById('password');
+  const button = document.getElementById('unlock-button');
+  const error = document.getElementById('error');
+  const view = document.getElementById('view');
+
+  function decode(value) {
+    const decoded = atob(value);
+    return Uint8Array.from(decoded, letter => letter.charCodeAt(0));
+  }
+
+  async function requestJson(url, cache) {
+    const response = await fetch(url, {cache, credentials:'same-origin', redirect:'error'});
+    if (!response.ok) throw new Error('ダッシュボードの取得に失敗しました');
+    return response.json();
+  }
+
+  async function latestDashboard() {
+    const manifestUrl = new URL('latest.json', window.location.href);
+    manifestUrl.searchParams.set('check', Date.now().toString());
+    const manifest = await requestJson(manifestUrl, 'no-store');
+    if (manifest?.schema !== 1 || !/^[a-f0-9]{64}$/.test(manifest.revision)) {
+      throw new Error('公開版の情報を確認できませんでした');
+    }
+    // A new release has a different filename, so the encrypted content can be cached safely.
+    const url = new URL('dashboard-' + manifest.revision + '.json', window.location.href);
+    const release = await requestJson(url, 'force-cache');
+    if (release?.schema !== 1 || release.iterations !== 600000 || typeof release.ciphertext !== 'string') {
+      throw new Error('公開データの形式が不明です');
+    }
+    const salt = decode(release.salt), nonce = decode(release.nonce);
+    const ciphertext = decode(release.ciphertext);
+    if (salt.length !== 16 || nonce.length !== 12 || ciphertext.length < 17) {
+      throw new Error('暗号化された公開データが不完全です');
+    }
+    return {salt, nonce, ciphertext, iterations:release.iterations};
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    if (!window.crypto?.subtle) {
+      error.textContent = 'このページはHTTPSで開いてください。';
+      return;
+    }
+
+    const password = input.value;
+    error.textContent = '';
+    button.disabled = true;
+    button.textContent = '最新版を確認中…';
+    let message = '最新版を読み込めませんでした。通信状況を確認して、もう一度お試しください。';
+    try {
+      const {salt, nonce, ciphertext, iterations} = await latestDashboard();
+      button.textContent = '確認中…';
+      message = 'パスワードを確認してください。';
+      const source = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations,hash:'SHA-256'}, source, {name:'AES-GCM',length:256}, false, ['decrypt']);
+      const plaintext = await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce}, key, ciphertext);
+      view.srcdoc = new TextDecoder('utf-8',{fatal:true}).decode(plaintext);
+      document.body.classList.add('ready');
+      input.value = '';
+    } catch {
+      error.textContent = message;
+      input.focus();
+      input.select();
+    } finally {
+      button.disabled = false;
+      button.textContent = '開く';
+    }
+  });
+
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) window.location.reload();
+  });
+})();
+</script>
+</body>
+</html>
