@@ -61,14 +61,14 @@ body.ready #view{display:block}
   }
 
   async function latestDashboard() {
-    const manifestUrl = new URL('latest.json', window.location.href);
+    const manifestUrl = new URL('../latest.json', window.location.href);
     manifestUrl.searchParams.set('check', Date.now().toString());
     const manifest = await requestJson(manifestUrl, 'no-store');
-    if (manifest?.schema !== 1 || !/^[a-f0-9]{64}$/.test(manifest.revision)) {
+    if (manifest?.schema !== 1 || typeof manifest.partnerRevision !== 'string' || !/^[a-f0-9]{64}$/.test(manifest.partnerRevision)) {
       throw new Error('公開版の情報を確認できませんでした');
     }
     // A new release has a different filename, so the encrypted content can be cached safely.
-    const url = new URL('dashboard-' + manifest.revision + '.json', window.location.href);
+    const url = new URL('dashboard-' + manifest.partnerRevision + '.json', manifestUrl);
     const release = await requestJson(url, 'force-cache');
     if (release?.schema !== 1 || release.iterations !== 600000 || typeof release.ciphertext !== 'string') {
       throw new Error('公開データの形式が不明です');
